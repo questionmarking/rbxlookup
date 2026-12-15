@@ -1,0 +1,100 @@
+"""Command line entry point."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from rich.console import Console
+from rich.markup import escape
+from rich.prompt import Prompt
+
+from . import __version__, api, ui
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="rbxlookup", description="Look up public Roblox profiles.")
+    parser.add_argument("usernames", nargs="*", help="Roblox username(s); leave empty for interactive mode")
+    parser.add_argument("--json", action="store_true", help="print raw data as JSON instead of the pretty view")
+    parser.add_argument("--no-banner", action="store_true", help="hide the ASCII banner")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return parser
+
+
+def _force_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def lookup(console: Console, username: str) -> bool:
+    try:
+        with console.status(f"[{ui.ACCENT}]Looking up {escape(username)}…[/]", spinner="dots"):
+            profile = api.fetch_profile(username)
+    except api.RobloxError as exc:
+        ui.render_error(console, str(exc))
+        return False
+    ui.render_profile(console, profile)
+    return True
+
+
+def interactive(console: Console) -> None:
+    while True:
+        name = Prompt.ask(
+            f"[bold {ui.ACCENT}]❯ Roblox username[/] [dim](Enter to quit)[/]",
+            console=console,
+            default="",
+            show_default=False,
+        ).strip()
+        if not name:
+            console.print("[dim]Bye![/]")
+            return
+        lookup(console, name)
+        console.print()
+
+
+def run_json(usernames) -> int:
+    if not usernames:
+        print("error: --json needs at least one username", file=sys.stderr)
+        return 2
+    results, code = [], 0
+    for name in usernames:
+        try:
+            results.append(api.fetch_profile(name).to_dict())
+        except api.RobloxError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            code = 1
+    if results:
+        print(json.dumps(results[0] if len(results) == 1 else results, indent=2, ensure_ascii=False))
+    return code
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    _force_utf8()
+    if args.json:
+        return run_json(args.usernames)
+
+    console = Console()
+    if not args.no_banner:
+        console.print(ui.banner())
+        console.print()
+
+    if args.usernames:
+        outcomes = [lookup(console, name) for name in args.usernames]
+        return 0 if all(outcomes) else 1
+
+    if not sys.stdin.isatty():
+        ui.render_error(console, "No username given. Run `rbxlookup <username>`.")
+        return 2
+    try:
+        interactive(console)
+    except (KeyboardInterrupt, EOFError):
+        console.print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
