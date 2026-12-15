@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from rbxlookup.api import Group, Profile
+from rbxlookup.api import Collectible, Group, Profile
 
 
 @pytest.fixture
@@ -19,4 +19,8 @@ def profile():
         following=7,
         groups=[Group("[VIP] Club", "Member", 1500)],
         past_usernames=["Old_Name"],
+        inventory="public",
+        rap=2500,
+        limiteds=3,
+        collectibles=[Collectible("Cool Hat", 1000, 2), Collectible("Rare Gear", 500, 1)],
     )

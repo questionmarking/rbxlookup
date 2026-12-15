@@ -4,19 +4,24 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-USER_AGENT = "rbxlookup/0.1 (+https://github.com/questionmarking/rbxlookup)"
+USER_AGENT = "rbxlookup/0.2 (+https://github.com/questionmarking/rbxlookup)"
 TIMEOUT = 10
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 
 
 class RobloxError(Exception):
     """Something went wrong while talking to Roblox."""
+
+    def __init__(self, message: str = "", status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
 
 
 class UserNotFound(RobloxError):
@@ -28,6 +33,19 @@ class Group:
     name: str
     role: str
     members: int
+
+
+@dataclass
+class Collectible:
+    """A limited item, possibly owned in several copies."""
+
+    name: str
+    rap: int
+    copies: int = 1
+
+    @property
+    def total(self) -> int:
+        return self.rap * self.copies
 
 
 @dataclass
@@ -44,6 +62,11 @@ class Profile:
     following: Optional[int] = None
     groups: list = field(default_factory=list)
     past_usernames: list = field(default_factory=list)
+    # Inventory: "public", "partial", "private", "unavailable" or "skipped"
+    inventory: str = "skipped"
+    rap: Optional[int] = None
+    limiteds: Optional[int] = None
+    collectibles: list = field(default_factory=list)
 
     @property
     def url(self) -> str:
@@ -68,8 +91,8 @@ def _request(url: str, payload: Optional[dict] = None):
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
-            raise RobloxError("Roblox is rate limiting requests, try again in a minute.") from exc
-        raise RobloxError(f"Roblox answered with HTTP {exc.code}.") from exc
+            raise RobloxError("Roblox is rate limiting requests, try again in a minute.", 429) from exc
+        raise RobloxError(f"Roblox answered with HTTP {exc.code}.", exc.code) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise RobloxError("Could not reach Roblox. Check your internet connection.") from exc
     except ValueError as exc:
@@ -130,7 +153,39 @@ def _count(payload) -> Optional[int]:
     return None
 
 
-def fetch_profile(username: str) -> Profile:
+def summarize_collectibles(raw_items) -> list:
+    """Group raw inventory entries by item and sort by total value."""
+    grouped = {}
+    for item in raw_items:
+        key = item.get("assetId") or item.get("name")
+        rap = int(item.get("recentAveragePrice") or 0)
+        entry = grouped.setdefault(key, Collectible(item.get("name", "?"), rap, 0))
+        entry.copies += 1
+    return sorted(grouped.values(), key=lambda c: c.total, reverse=True)
+
+
+def fetch_collectibles(user_id: int, max_pages: int = 10):
+    """Return (collectibles, state); state is public, partial, private or unavailable."""
+    raw = []
+    cursor = None
+    for _ in range(max_pages):
+        url = f"https://inventory.roblox.com/v1/users/{user_id}/assets/collectibles?limit=100&sortOrder=Asc"
+        if cursor:
+            url += "&cursor=" + urllib.parse.quote(cursor)
+        try:
+            page = _request(url)
+        except RobloxError as exc:
+            if exc.status == 403 and not raw:
+                return [], "private"
+            return summarize_collectibles(raw), ("partial" if raw else "unavailable")
+        raw.extend(page.get("data") or [])
+        cursor = page.get("nextPageCursor")
+        if not cursor:
+            return summarize_collectibles(raw), "public"
+    return summarize_collectibles(raw), "partial"
+
+
+def fetch_profile(username: str, with_inventory: bool = True) -> Profile:
     user_id = resolve_user_id(username.strip())
     extras = {
         "friends": f"https://friends.roblox.com/v1/users/{user_id}/friends/count",
@@ -139,11 +194,13 @@ def fetch_profile(username: str) -> Profile:
         "groups": f"https://groups.roblox.com/v2/users/{user_id}/groups/roles",
         "history": f"https://users.roblox.com/v1/users/{user_id}/username-history?limit=10",
     }
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         main = pool.submit(_request, f"https://users.roblox.com/v1/users/{user_id}")
         pending = {key: pool.submit(_try, url) for key, url in extras.items()}
+        inventory_future = pool.submit(fetch_collectibles, user_id) if with_inventory else None
         info = main.result()
         results = {key: future.result() for key, future in pending.items()}
+        inventory = inventory_future.result() if inventory_future else ([], "skipped")
 
     groups = []
     for item in (results["groups"] or {}).get("data", []):
@@ -154,6 +211,8 @@ def fetch_profile(username: str) -> Profile:
         )
     past = [entry["name"] for entry in (results["history"] or {}).get("data", []) if "name" in entry]
 
+    collectibles, state = inventory
+    known = state in ("public", "partial")
     return Profile(
         id=user_id,
         username=info.get("name", username),
@@ -167,4 +226,8 @@ def fetch_profile(username: str) -> Profile:
         following=_count(results["following"]),
         groups=groups,
         past_usernames=past,
+        inventory=state,
+        rap=sum(c.total for c in collectibles) if known else None,
+        limiteds=sum(c.copies for c in collectibles) if known else None,
+        collectibles=collectibles,
     )

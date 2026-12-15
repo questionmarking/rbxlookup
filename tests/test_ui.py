@@ -27,6 +27,21 @@ def test_profile_view_shows_everything(profile):
     assert "Old_Name" in text
 
 
+def test_rap_panel(profile):
+    text = capture(profile=profile)
+    assert "COLLECTIBLES" in text and "2,500" in text and "Cool Hat" in text
+
+
+def test_private_inventory_panel(profile):
+    profile.inventory, profile.rap, profile.limiteds, profile.collectibles = "private", None, None, []
+    assert "Inventory is private" in capture(profile=profile)
+
+
+def test_skipped_inventory_hides_panel(profile):
+    profile.inventory = "skipped"
+    assert "COLLECTIBLES" not in capture(profile=profile)
+
+
 def test_empty_profile_does_not_crash(profile):
     profile.friends = profile.followers = profile.following = None
     profile.groups, profile.description = [], ""

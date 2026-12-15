@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("usernames", nargs="*", help="Roblox username(s); leave empty for interactive mode")
     parser.add_argument("--json", action="store_true", help="print raw data as JSON instead of the pretty view")
     parser.add_argument("--no-banner", action="store_true", help="hide the ASCII banner")
+    parser.add_argument("--no-rap", action="store_true", help="skip the inventory (RAP) lookup, which is faster")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -29,10 +30,10 @@ def _force_utf8() -> None:
             pass
 
 
-def lookup(console: Console, username: str) -> bool:
+def lookup(console: Console, username: str, with_inventory: bool = True) -> bool:
     try:
         with console.status(f"[{ui.ACCENT}]Looking up {escape(username)}…[/]", spinner="dots"):
-            profile = api.fetch_profile(username)
+            profile = api.fetch_profile(username, with_inventory=with_inventory)
     except api.RobloxError as exc:
         ui.render_error(console, str(exc))
         return False
@@ -40,7 +41,7 @@ def lookup(console: Console, username: str) -> bool:
     return True
 
 
-def interactive(console: Console) -> None:
+def interactive(console: Console, with_inventory: bool = True) -> None:
     while True:
         name = Prompt.ask(
             f"[bold {ui.ACCENT}]❯ Roblox username[/] [dim](Enter to quit)[/]",
@@ -51,18 +52,18 @@ def interactive(console: Console) -> None:
         if not name:
             console.print("[dim]Bye![/]")
             return
-        lookup(console, name)
+        lookup(console, name, with_inventory)
         console.print()
 
 
-def run_json(usernames) -> int:
+def run_json(usernames, with_inventory: bool = True) -> int:
     if not usernames:
         print("error: --json needs at least one username", file=sys.stderr)
         return 2
     results, code = [], 0
     for name in usernames:
         try:
-            results.append(api.fetch_profile(name).to_dict())
+            results.append(api.fetch_profile(name, with_inventory=with_inventory).to_dict())
         except api.RobloxError as exc:
             print(f"error: {exc}", file=sys.stderr)
             code = 1
@@ -74,8 +75,9 @@ def run_json(usernames) -> int:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     _force_utf8()
+    with_inventory = not args.no_rap
     if args.json:
-        return run_json(args.usernames)
+        return run_json(args.usernames, with_inventory)
 
     console = Console()
     if not args.no_banner:
@@ -83,14 +85,14 @@ def main(argv=None) -> int:
         console.print()
 
     if args.usernames:
-        outcomes = [lookup(console, name) for name in args.usernames]
+        outcomes = [lookup(console, name, with_inventory) for name in args.usernames]
         return 0 if all(outcomes) else 1
 
     if not sys.stdin.isatty():
         ui.render_error(console, "No username given. Run `rbxlookup <username>`.")
         return 2
     try:
-        interactive(console)
+        interactive(console, with_inventory)
     except (KeyboardInterrupt, EOFError):
         console.print()
     return 0

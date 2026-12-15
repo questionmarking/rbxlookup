@@ -4,9 +4,17 @@ import pytest
 
 from rbxlookup import api
 
+ITEMS = [
+    {"assetId": 1, "name": "Cool Hat", "recentAveragePrice": 1000},
+    {"assetId": 1, "name": "Cool Hat", "recentAveragePrice": 1000},
+    {"assetId": 2, "name": "Rare Gear", "recentAveragePrice": 500},
+]
 
-def make_fake(fail=()):
+
+def make_fake(fail=(), private=False):
     def fake(url, payload=None):
+        if private and "assets/collectibles" in url:
+            raise api.RobloxError("hidden", 403)
         if any(part in url for part in fail):
             raise api.RobloxError("boom")
         if "usernames/users" in url:
@@ -31,6 +39,8 @@ def make_fake(fail=()):
             return {"count": 7}
         if "groups/roles" in url:
             return {"data": [{"group": {"name": "Club", "memberCount": 1500}, "role": {"name": "Member"}}]}
+        if "assets/collectibles" in url:
+            return {"data": ITEMS, "nextPageCursor": None}
         raise AssertionError(url)
 
     return fake
@@ -45,6 +55,48 @@ def test_fetch_profile_maps_fields(monkeypatch):
     assert p.groups[0].name == "Club" and p.groups[0].members == 1500
     assert p.past_usernames == ["Old_Name"]
     assert p.created.year == 2012
+
+
+def test_rap_is_summed_over_copies(monkeypatch):
+    monkeypatch.setattr(api, "_request", make_fake())
+    p = api.fetch_profile("Example_Player")
+    assert p.inventory == "public"
+    assert p.rap == 2500 and p.limiteds == 3
+    assert p.collectibles[0].name == "Cool Hat" and p.collectibles[0].copies == 2
+
+
+def test_private_inventory(monkeypatch):
+    monkeypatch.setattr(api, "_request", make_fake(private=True))
+    p = api.fetch_profile("Example_Player")
+    assert p.inventory == "private" and p.rap is None
+
+
+def test_inventory_can_be_skipped(monkeypatch):
+    monkeypatch.setattr(api, "_request", make_fake(fail=("assets/collectibles",)))
+    p = api.fetch_profile("Example_Player", with_inventory=False)
+    assert p.inventory == "skipped" and p.rap is None
+
+
+def test_inventory_error_is_unavailable(monkeypatch):
+    monkeypatch.setattr(api, "_request", make_fake(fail=("assets/collectibles",)))
+    p = api.fetch_profile("Example_Player")
+    assert p.inventory == "unavailable" and p.rap is None
+    assert p.followers == 3456
+
+
+def test_collectibles_pagination(monkeypatch):
+    seen = []
+
+    def fake(url, payload=None):
+        seen.append(url)
+        if "cursor=abc" in url:
+            return {"data": [ITEMS[2]], "nextPageCursor": None}
+        return {"data": ITEMS[:2], "nextPageCursor": "abc"}
+
+    monkeypatch.setattr(api, "_request", fake)
+    items, state = api.fetch_collectibles(42)
+    assert state == "public" and len(seen) == 2
+    assert sum(c.total for c in items) == 2500
 
 
 def test_unknown_user(monkeypatch):

@@ -80,6 +80,36 @@ def _stats(profile: Profile) -> Table:
     return grid
 
 
+def _collectibles(profile: Profile, limit: int = 5):
+    if profile.inventory == "skipped":
+        return None
+    gold = "#ffd166"
+    if profile.inventory == "private":
+        body = Text("Inventory is private, so RAP is hidden.", style="dim italic")
+    elif profile.rap is None:
+        body = Text("Could not load the inventory right now.", style="dim italic")
+    else:
+        plus = "+" if profile.inventory == "partial" else ""
+        summary = Text.assemble(
+            (f"{profile.rap:,}{plus}", f"bold {gold}"),
+            ("  RAP", "dim"),
+            "      ",
+            (f"{profile.limiteds:,}{plus}", f"bold {gold}"),
+            ("  limiteds", "dim"),
+        )
+        if profile.collectibles:
+            table = Table(box=box.SIMPLE_HEAD, expand=True, header_style=f"bold {gold}")
+            table.add_column("Top items", no_wrap=True, overflow="ellipsis")
+            table.add_column("Copies", justify="right")
+            table.add_column("RAP", justify="right")
+            for item in profile.collectibles[:limit]:
+                table.add_row(Text(item.name), str(item.copies), f"{item.total:,}")
+            body = RenderGroup(summary, table)
+        else:
+            body = RenderGroup(summary, Text("No collectibles.", style="dim italic"))
+    return Panel(body, title="[bold]COLLECTIBLES[/]", title_align="left", border_style=gold, box=box.ROUNDED)
+
+
 def _details(profile: Profile) -> Panel:
     table = Table.grid(padding=(0, 2))
     table.add_column(style="dim", justify="right")
@@ -118,6 +148,9 @@ def render_profile(console: Console, profile: Profile) -> None:
     console.print(_header(profile))
     console.print(_about(profile))
     console.print(_stats(profile))
+    collectibles = _collectibles(profile)
+    if collectibles is not None:
+        console.print(collectibles)
     console.print(_details(profile))
     console.print(_groups(profile))
 
