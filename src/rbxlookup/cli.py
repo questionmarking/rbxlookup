@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="print raw data as JSON instead of the pretty view")
     parser.add_argument("--no-banner", action="store_true", help="hide the ASCII banner")
     parser.add_argument("--no-rap", action="store_true", help="skip the inventory (RAP) lookup, which is faster")
+    parser.add_argument("--no-avatar", action="store_true", help="skip the avatar headshot lookup")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -30,18 +31,21 @@ def _force_utf8() -> None:
             pass
 
 
-def lookup(console: Console, username: str, with_inventory: bool = True) -> bool:
+def lookup(console: Console, username: str, with_inventory: bool = True, with_avatar: bool = True) -> bool:
     try:
         with console.status(f"[{ui.ACCENT}]Looking up {escape(username)}…[/]", spinner="dots"):
             profile = api.fetch_profile(username, with_inventory=with_inventory)
     except api.RobloxError as exc:
         ui.render_error(console, str(exc))
         return False
-    ui.render_profile(console, profile)
+    avatar = None
+    if with_avatar and ui.can_show_avatar():
+        avatar = api.fetch_avatar(profile.id)
+    ui.render_profile(console, profile, avatar)
     return True
 
 
-def interactive(console: Console, with_inventory: bool = True) -> None:
+def interactive(console: Console, with_inventory: bool = True, with_avatar: bool = True) -> None:
     while True:
         name = Prompt.ask(
             f"[bold {ui.ACCENT}]❯ Roblox username[/] [dim](Enter to quit)[/]",
@@ -52,7 +56,7 @@ def interactive(console: Console, with_inventory: bool = True) -> None:
         if not name:
             console.print("[dim]Bye![/]")
             return
-        lookup(console, name, with_inventory)
+        lookup(console, name, with_inventory, with_avatar)
         console.print()
 
 
@@ -76,6 +80,7 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     _force_utf8()
     with_inventory = not args.no_rap
+    with_avatar = not args.no_avatar
     if args.json:
         return run_json(args.usernames, with_inventory)
 
@@ -85,14 +90,14 @@ def main(argv=None) -> int:
         console.print()
 
     if args.usernames:
-        outcomes = [lookup(console, name, with_inventory) for name in args.usernames]
+        outcomes = [lookup(console, name, with_inventory, with_avatar) for name in args.usernames]
         return 0 if all(outcomes) else 1
 
     if not sys.stdin.isatty():
         ui.render_error(console, "No username given. Run `rbxlookup <username>`.")
         return 2
     try:
-        interactive(console, with_inventory)
+        interactive(console, with_inventory, with_avatar)
     except (KeyboardInterrupt, EOFError):
         console.print()
     return 0

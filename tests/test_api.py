@@ -1,3 +1,5 @@
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 
 import pytest
@@ -30,7 +32,7 @@ def make_fake(fail=(), private=False):
                 "hasVerifiedBadge": True,
             }
         if "username-history" in url:
-            return {"data": [{"name": "Old_Name"}]}
+            return {"data": [{"name": "Old_Name"}], "nextPageCursor": None}
         if "friends/count" in url:
             return {"count": 12}
         if "followers/count" in url:
@@ -97,6 +99,52 @@ def test_collectibles_pagination(monkeypatch):
     items, state = api.fetch_collectibles(42)
     assert state == "public" and len(seen) == 2
     assert sum(c.total for c in items) == 2500
+
+
+def test_username_history_follows_cursors(monkeypatch):
+    seen = []
+
+    def fake(url, payload=None):
+        seen.append(url)
+        if "cursor=next" in url:
+            return {"data": [{"name": "Older_Name"}], "nextPageCursor": None}
+        return {"data": [{"name": "Recent_Name"}], "nextPageCursor": "next"}
+
+    monkeypatch.setattr(api, "_request", fake)
+    names = api.fetch_username_history(42)
+    assert names == ["Recent_Name", "Older_Name"]
+    assert len(seen) == 2
+
+
+def test_username_history_stops_on_error(monkeypatch):
+    def fake(url, payload=None):
+        raise api.RobloxError("boom")
+
+    monkeypatch.setattr(api, "_request", fake)
+    assert api.fetch_username_history(42) == []
+
+
+def test_fetch_avatar_returns_bytes(monkeypatch):
+    class FakeResponse:
+        def read(self):
+            return b"\x89PNG data"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, **kw: FakeResponse())
+    assert api.fetch_avatar(42) == b"\x89PNG data"
+
+
+def test_fetch_avatar_returns_none_on_failure(monkeypatch):
+    def boom(req, **kw):
+        raise urllib.error.URLError("nope")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    assert api.fetch_avatar(42) is None
 
 
 def test_unknown_user(monkeypatch):

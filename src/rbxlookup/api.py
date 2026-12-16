@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-USER_AGENT = "rbxlookup/0.2 (+https://github.com/questionmarking/rbxlookup)"
+USER_AGENT = "rbxlookup/0.3 (+https://github.com/questionmarking/rbxlookup)"
 TIMEOUT = 10
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 
@@ -147,6 +147,41 @@ def resolve_user_id(username: str) -> int:
     return int(data[0]["id"])
 
 
+def fetch_avatar(user_id: int, size: int = 420) -> Optional[bytes]:
+    """Return the headshot PNG for a user, or None when it cannot be loaded."""
+    url = (
+        f"https://www.roblox.com/headshot-thumbnail/image"
+        f"?userId={user_id}&width={size}&height={size}&format=png"
+    )
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return response.read()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+
+
+def fetch_username_history(user_id: int, max_pages: int = 5) -> list:
+    """Return every past username, following pagination cursors when present."""
+    names = []
+    cursor = None
+    for _ in range(max_pages):
+        url = f"https://users.roblox.com/v1/users/{user_id}/username-history?limit=100"
+        if cursor:
+            url += "&cursor=" + urllib.parse.quote(cursor)
+        try:
+            page = _request(url)
+        except RobloxError:
+            break
+        for entry in page.get("data") or []:
+            if "name" in entry:
+                names.append(entry["name"])
+        cursor = page.get("nextPageCursor")
+        if not cursor:
+            break
+    return names
+
+
 def _count(payload) -> Optional[int]:
     if isinstance(payload, dict) and isinstance(payload.get("count"), int):
         return payload["count"]
@@ -192,14 +227,15 @@ def fetch_profile(username: str, with_inventory: bool = True) -> Profile:
         "followers": f"https://friends.roblox.com/v1/users/{user_id}/followers/count",
         "following": f"https://friends.roblox.com/v1/users/{user_id}/followings/count",
         "groups": f"https://groups.roblox.com/v2/users/{user_id}/groups/roles",
-        "history": f"https://users.roblox.com/v1/users/{user_id}/username-history?limit=10",
     }
     with ThreadPoolExecutor(max_workers=7) as pool:
         main = pool.submit(_request, f"https://users.roblox.com/v1/users/{user_id}")
         pending = {key: pool.submit(_try, url) for key, url in extras.items()}
+        history_future = pool.submit(fetch_username_history, user_id)
         inventory_future = pool.submit(fetch_collectibles, user_id) if with_inventory else None
         info = main.result()
         results = {key: future.result() for key, future in pending.items()}
+        past = history_future.result()
         inventory = inventory_future.result() if inventory_future else ([], "skipped")
 
     groups = []
@@ -209,7 +245,6 @@ def fetch_profile(username: str, with_inventory: bool = True) -> Profile:
         groups.append(
             Group(group.get("name", "?"), role.get("name", "Member"), int(group.get("memberCount") or 0))
         )
-    past = [entry["name"] for entry in (results["history"] or {}).get("data", []) if "name" in entry]
 
     collectibles, state = inventory
     known = state in ("public", "partial")

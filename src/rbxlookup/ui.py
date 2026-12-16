@@ -1,6 +1,10 @@
 """Terminal rendering, built on rich."""
 from __future__ import annotations
 
+import shutil
+import subprocess
+from typing import Optional
+
 from rich import box
 from rich.align import Align
 from rich.console import Console, Group as RenderGroup
@@ -144,7 +148,32 @@ def _groups(profile: Profile, limit: int = 8) -> Panel:
     )
 
 
-def render_profile(console: Console, profile: Profile) -> None:
+def can_show_avatar() -> bool:
+    """True when chafa or viu is installed to draw images in the terminal."""
+    return any(shutil.which(name) for name in ("chafa", "viu"))
+
+
+def _render_avatar(console: Console, image: bytes, width: int = 32) -> None:
+    """Draw the headshot PNG with the first available terminal renderer."""
+    if shutil.which("chafa"):
+        command = ["chafa", f"--size={width}", "--format=symbols", "--colors=256", "-"]
+    elif shutil.which("viu"):
+        command = ["viu", "-w", str(width), "-"]
+    else:
+        return
+    try:
+        result = subprocess.run(command, input=image, capture_output=True, timeout=8)
+    except (subprocess.SubprocessError, OSError):
+        return
+    if result.returncode != 0 or not result.stdout:
+        return
+    rendered = result.stdout.decode("utf-8", errors="replace").rstrip()
+    console.print(Text.from_ansi(rendered))
+
+
+def render_profile(console: Console, profile: Profile, avatar: Optional[bytes] = None) -> None:
+    if avatar:
+        _render_avatar(console, avatar)
     console.print(_header(profile))
     console.print(_about(profile))
     console.print(_stats(profile))

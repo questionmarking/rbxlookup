@@ -47,3 +47,9 @@ def test_empty_profile_does_not_crash(profile):
     profile.groups, profile.description = [], ""
     text = capture(profile=profile)
     assert "No public groups" in text and "No description" in text
+
+
+def test_render_profile_accepts_avatar_none(profile):
+    console = Console(file=io.StringIO(), record=True, width=100)
+    ui.render_profile(console, profile, avatar=None)
+    assert "FRIENDS" in console.export_text()
