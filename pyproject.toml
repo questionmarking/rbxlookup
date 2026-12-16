@@ -18,7 +18,7 @@ classifiers = [
 dependencies = ["rich>=13"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7,<9"]
 
 [project.scripts]
 rbxlookup = "rbxlookup.cli:main"
